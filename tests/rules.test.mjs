@@ -730,5 +730,32 @@ await test('convocati: li vedono solo staff e convocati', async () => {
   await assertFails(getDocs(collection(db('luca'), 'evcall')));
 });
 
+// ---------- referto elettronico e pulsanti Flic ----------
+const match = (o = {}) => Object.assign({ names: ['Rossi', 'Bianchi'], title: '', cfg: { sets: 3 }, left: 0, ev: ['S0', 'A'], stato: 'live', sintesi: {}, day: '2030-06-10', by: 'coach1', created: 1, updated: 1 }, o);
+await test('partite: le scrivono staff e allenatori, la diretta la vedono tutti', async () => {
+  await assertSucceeds(setDoc(doc(db('coach1'), 'matches/m1'), match()));
+  await assertSucceeds(setDoc(doc(db('segr'), 'matches/m2'), match({ by: 'segr' })));
+  await assertFails(setDoc(doc(db('mario'), 'matches/m3'), match({ by: 'mario' })));
+  await assertFails(setDoc(doc(anon(), 'matches/m3'), match()));
+  await assertFails(setDoc(doc(db('coach1'), 'matches/m3'), match({ extra: 1 })));
+  await assertFails(setDoc(doc(db('coach1'), 'matches/m3'), match({ names: ['solo uno'] })));
+  await assertSucceeds(getDoc(doc(anon(), 'matches/m1')));
+  await assertFails(deleteDoc(doc(db('coach2'), 'matches/m1')));
+  await assertSucceeds(deleteDoc(doc(db('coach1'), 'matches/m1')));
+});
+await test('Flic: codice del circolo creato una volta dall\'admin, letto da staff e allenatori; gesti anonimi', async () => {
+  await assertFails(setDoc(doc(db('coach1'), 'flicClub/config'), { code: 'abcdefghijkmnpqrstuvw', at: 1 }));
+  await assertSucceeds(setDoc(doc(db('capo'), 'flicClub/config'), { code: 'abcdefghijkmnpqrstuvw', at: 1 }));
+  await assertFails(setDoc(doc(db('capo'), 'flicClub/config'), { code: 'zzzzzzzzzzzzzzzzzzzz', at: 2 }));
+  await assertSucceeds(getDoc(doc(db('coach1'), 'flicClub/config')));
+  await assertFails(getDoc(doc(db('mario'), 'flicClub/config')));
+  await assertFails(getDoc(doc(anon(), 'flicClub/config')));
+  await assertSucceeds(setDoc(doc(anon(), 'flic/abcdefghijkmnpqrstuvw-c1/0c/x1'), {}));
+  await assertFails(setDoc(doc(anon(), 'flic/abcdefghijkmnpqrstuvw-c1/0c/x2'), { g: 1 }));
+  await assertFails(setDoc(doc(anon(), 'flic/abcdefghijkmnpqrstuvw-c1/9z/x3'), {}));
+  await assertSucceeds(setDoc(doc(db('coach1'), 'flicUso/c1'), { sid: 'abc', at: 1, nome: 'Rossi – Bianchi' }));
+  await assertFails(setDoc(doc(db('mario'), 'flicUso/c1'), { sid: 'abc', at: 1, nome: 'x' }));
+});
+
 await env.cleanup();
 console.log(`prove delle regole: ${n} superate`);

@@ -849,6 +849,55 @@ function saveTraining(old, d, groups) {
   if (old && (old.coachUid !== d.coachUid || (old.coach2Uid || '') !== (d.coach2Uid || ''))) (groups || []).forEach(g => batch.update(doc(db, 'groups', g.id), { coachUid: d.coachUid || '', coach2Uid: d.coach2Uid || '' }));
   return batch.commit().then(() => ref.id);
 }
+// ---------- referto elettronico del tennis (partite in diretta) ----------
+// matches/{id}: pubblico (diretta). Lo scrivono admin, segreteria e allenatori: nomi, formato, azioni, sintesi.
+// Si ascoltano le partite degli ultimi 30 giorni.
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.toLocaleDateString('sv'); };
+onSnapshot(query(collection(db, 'matches'), where('day', '>=', daysAgo(30))), snap => {
+  Store.applyRemote('matches', snap.docs.map(d => Object.assign({ id: d.id }, d.data()))); refresh();
+}, onError);
+function saveMatch(id, data) {
+  const ref = id ? doc(db, 'matches', id) : doc(collection(db, 'matches'));
+  return setDoc(ref, Object.assign({}, data, { updated: Date.now() }), { merge: true }).then(() => ref.id);
+}
+const deleteMatch = id => deleteDoc(doc(db, 'matches', id));
+
+// ---------- pulsanti Flic (stesso sistema delle app di pickleball) ----------
+// L'app Flic del telefono «ponte» scrive un documento a ogni gesto: flic/{codice}/{gesto} (0c 0d 0h 1c 1d 1h), vuoto.
+// Si applicano solo i gesti arrivati dopo l'apertura del referto; ognuno si cancella subito dopo.
+const FLIC_COLS = ['0c', '0d', '0h', '1c', '1d', '1h'];
+function watchFlic(code, onEvent) {
+  const subs = FLIC_COLS.map(col => {
+    let ready = false;
+    return onSnapshot(collection(db, 'flic', code, col), { includeMetadataChanges: true }, snap => {
+      const apply = ready;
+      if (!snap.metadata.fromCache) ready = true;
+      snap.docChanges().forEach(ch => {
+        if (ch.type !== 'added' || ch.doc.metadata.hasPendingWrites) return;
+        if (apply) onEvent(col);
+        deleteDoc(ch.doc.ref).catch(() => {});
+      });
+    }, onError);
+  });
+  return () => subs.forEach(u => { try { u(); } catch (e) { /* ignora */ } });
+}
+// codice del circolo (fisso, lo leggono staff e allenatori) e canali in uso (per l'avviso)
+function watchFlicClub(cb) {
+  if (!user) { cb('', 'vietato'); return null; }
+  return onSnapshot(doc(db, 'flicClub', 'config'), s => cb(s.exists() ? String(s.data().code || '') : '', s.exists() ? '' : 'manca'),
+    e => cb('', e && e.code === 'permission-denied' ? 'vietato' : 'offline'));
+}
+const setFlicClub = code => setDoc(doc(db, 'flicClub', 'config'), { code, at: Date.now() });
+function watchFlicUso(cb) {
+  if (!user) return null;
+  return onSnapshot(collection(db, 'flicUso'), s => cb(Object.fromEntries(s.docs.map(d => [d.id, d.data()]))), () => {});
+}
+const flicUsoPing = (n, sid, nome) => setDoc(doc(db, 'flicUso', 'c' + n), { sid, at: Date.now(), nome: String(nome || '').slice(0, 60) });
+async function flicUsoStop(n, sid) {
+  const r = doc(db, 'flicUso', 'c' + n), s = await getDoc(r);
+  if (s.exists() && s.data().sid === sid) await deleteDoc(r);
+}
+
 // ---------- calendario eventi (campionati, tornei, raduni) ----------
 // events/{id}: pubblico (nome, raduno, luoghi, orari). evcall/{id}: convocati (atleti e allenatori con i nomi),
 // li leggono solo admin, segreteria e i convocati (campo all = tutti gli ID convocati).
@@ -1804,7 +1853,8 @@ window.Cloud = {
   saveSelfProfile,
   renameMember,
   deleteUser,
-  saveTraining, saveTrainingSeries, saveEvent, deleteEvent,
+  saveTraining, saveTrainingSeries, saveEvent, deleteEvent, saveMatch, deleteMatch,
+  watchFlic, watchFlicClub, setFlicClub, watchFlicUso, flicUsoPing, flicUsoStop, projectId: firebaseConfig.projectId,
   deleteTraining,
   saveGroups,
   saveAthlete,
@@ -1859,3 +1909,4 @@ window.Cloud = {
   resetPassword: email => sendPasswordResetEmail(auth, email)
 };
 refresh();
+window.dispatchEvent(new Event('cloud-ready'));

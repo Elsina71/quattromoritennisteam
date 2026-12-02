@@ -1781,3 +1781,73 @@ form:has(select[name=holder] option[value="__manual"]:checked) .mh-hide { displa
 .ev-pick > summary { cursor: pointer; font-weight: 600; }
 .ev-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 2px 12px; max-height: 320px; overflow: auto; margin-top: 8px; }
 .ev-pick input[type=search] { width: 100%; margin-top: 8px; }
+
+/* Pulsanti Flic (dalle app di pickleball) */
+.flic-row { border-top: 1px solid var(--border); padding: 8px 0; }
+.flic-row p { margin: 4px 0; }
+.flic-howto { margin: 6px 0 10px; padding-left: 1.2em; }
+.flic-sim { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.flic-sim p { grid-column: 1 / -1; margin: 0; }
+.flic-sim-btn { --sim: var(--accent); min-height: 96px; border-radius: 50%; aspect-ratio: 1; max-width: 140px; justify-self: center; width: 100%;
+  border: 6px solid var(--sim); background: var(--surface); color: var(--text); font-weight: 800; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+.flic-sim-btn small { font-weight: 500; font-size: .7rem; padding: 0 8px; text-align: center; }
+.flic-sim-btn.down { transform: scale(.94); background: color-mix(in srgb, var(--sim) 25%, var(--surface)); }
+.flic-test { border-top: 1px solid var(--border); padding: 8px 0; }
+.flic-log { font-size: .85rem; max-height: 220px; overflow: auto; }
+.flic-test input[type=range] { width: 100%; }
+/* Flic via internet */
+.flic-net h4 { margin: 4px 0; }
+.flic-copy { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.flic-copy code { word-break: break-all; font-size: .85em; background: var(--bg-soft, rgba(0,0,0,.05)); padding: 2px 4px; border-radius: 4px; }
+/* impostazioni Flic in fondo alla pagina, richiudibili */
+.sb-flic-box { margin-top: 16px; }
+.sb-flic-box > summary { cursor: pointer; font-size: 1.05rem; list-style: revert; }
+.sb-flic-box > .card.sb-flic { border: 0 !important; box-shadow: none; padding: 0; margin: 10px 0 0; background: none; }
+.sb-flic-box > .card.sb-flic > h3:first-child { display: none; }
+/* Pulsanti Flic: canali del circolo (stesso aspetto nelle tre app) */
+.flic-step { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; }
+.flic-n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--primary-ink, #fff); display: inline-grid; place-items: center; font-weight: 800; font-size: .9rem; }
+.flic-chs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; align-items: stretch; }
+.flic-ch { flex-direction: column; gap: 2px; min-height: 58px; line-height: 1.15; }
+.flic-ch small { font-weight: 500; font-size: .75rem; opacity: .85; }
+.flic-ch-off { align-self: center; justify-self: start; }
+.flic-state { margin: 10px 0 0; }
+.flic-state.on { border-color: var(--ok, #1e7b4f); background: color-mix(in srgb, var(--ok, #1e7b4f) 12%, var(--surface, #fff)); }
+.flic-what { margin: 0 0 6px; padding-left: 1.2rem; }
+.flic-what li { margin: 3px 0; }
+.flic-setup { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.flic-setup > summary { cursor: pointer; }
+.flic-howto { margin: 10px 0; padding-left: 1.2rem; }
+.flic-howto li { margin: 5px 0; }
+.flic-links { margin: 10px 0; }
+.flic-links p { margin: 0 0 4px; }
+.flic-link { display: grid; grid-template-columns: 7.5em 1fr auto; gap: 8px; align-items: center; padding: 4px 0; }
+.flic-link code { word-break: break-all; font-size: .72rem; line-height: 1.3; background: var(--surface-2, rgba(0,0,0,.05)); padding: 4px 6px; border-radius: 6px; }
+@media (max-width: 520px) { .flic-link { grid-template-columns: 1fr auto; } .flic-link > span { grid-column: 1 / -1; font-weight: 600; } }
+
+/* Referto elettronico del tennis */
+.mt-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.mt-table th { text-align: left; font-weight: 600; padding: 8px 6px; }
+.mt-table td { text-align: center; padding: 8px 6px; min-width: 2.2em; color: var(--muted, #666); }
+.mt-table td.w { color: inherit; font-weight: 700; }
+.mt-table td sup { font-size: .65em; margin-left: 1px; }
+.mt-table td.cur { font-weight: 700; color: inherit; border-left: 2px solid var(--line, #ddd); }
+.mt-table td.pts { font-weight: 800; color: var(--accent); font-size: 1.15em; min-width: 2.8em; }
+.mt-table tr + tr { border-top: 1px solid var(--line, #ddd); }
+.mt-table tr.mt-win th { color: var(--accent); }
+.mt-ball { color: #c9d400; text-shadow: 0 0 1px #7a8000; margin-right: 2px; }
+.mt-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mt-call { text-align: center; font-weight: 800; font-size: 1.2rem; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); margin: 8px 0; }
+.mt-court { display: grid; grid-template-columns: 1fr 10px 1fr; gap: 10px; margin: 14px 0; }
+.mt-net { background: repeating-linear-gradient(180deg, var(--line, #ccc) 0 6px, transparent 6px 12px); border-radius: 4px; }
+.mt-side { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 10px; border-radius: 14px; border: 2px solid var(--line, #ddd); background: var(--surface); text-align: center; }
+.mt-side.serving { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.mt-name { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.mt-pts { margin: 0; font-size: clamp(2.4rem, 12vw, 4.5rem); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.mt-point { width: 100%; min-height: 64px; font-size: 1.1rem; }
+.mt-tools { justify-content: center; margin: 10px 0 16px; }
+.mt-list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); margin-bottom: 14px; }
+.mt-card { display: block; color: inherit; text-decoration: none; margin: 0; }
+.mt-card p { margin: 0 0 6px; }
+.badge.st-live { background: #e53935; color: #fff; border-color: transparent; }

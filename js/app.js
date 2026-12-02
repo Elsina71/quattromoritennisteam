@@ -66,6 +66,8 @@
     }
     const r = route();
     if (r[0] !== 'iscrizione') ui.enDone = false;
+    // i pulsanti Flic comandano il referto solo mentre è aperto
+    if (r[0] !== 'partita') { if (window.Flic) window.Flic.setHandler(null); wake(false); }
     const adminOnly = r[0] === 'iscrizioni' || r[0] === 'messages' || r[0] === 'users' || r[0] === 'courts' || r[0] === 'athletes' || r[0] === 'payments' || r[0] === 'report';
     if (adminOnly && !admin()) { location.hash = '#/'; return; }
     // campi e messaggi: solo l'admin (la segreteria no)
@@ -81,6 +83,8 @@
     else if (r[0] === 'valutazioni' && (coach() || admin())) { nav = 'train'; html = viewCoachEvals(); }
     else if (r[0] === 'club') { nav = 'home'; html = viewClub(); }
     else if (r[0] === 'eventi') { nav = 'events'; html = viewEvents(); }
+    else if (r[0] === 'partite') { nav = 'matches'; html = viewMatches(); }
+    else if (r[0] === 'partita' && r[1]) { nav = 'matches'; html = viewMatch(r[1]); }
     else if (r[0] === 'iscrizione') { nav = 'home'; html = viewEnroll(); }
     else if (r[0] === 'iscrizioni' && admin()) { nav = 'train'; html = viewEnrolls(); }
     else if (r[0] === 'privacy' || r[0] === 'cookie' || r[0] === 'termini') { nav = 'settings'; html = viewLegal(r[0]); }
@@ -298,6 +302,205 @@
     </article>`;
   }
 
+  // ---------- REFERTO ELETTRONICO DEL TENNIS (#/partite, #/partita/{id}) ----------
+  // Partite in diretta per tutti; il punteggio lo tengono admin, segreteria e allenatori, toccando lo schermo
+  // o con i pulsanti Flic (un pulsante per giocatore o coppia: 1 tocco = punto, 2 tocchi = annulla, tieni premuto = azzera).
+  // Il punteggio si ricalcola sempre dalle azioni (js/tennis.js); si salva poco dopo ogni punto (diretta).
+  const canScore = () => admin() || !!coach();
+  const mtById = id => (S().matches || []).find(m => m.id === id) || null;
+  const mtFormat = c => {
+    const x = Tennis.norm(c), parts = [x.sets === 1 ? t('mtOneSet') : t('mtBestOf', { n: x.sets })];
+    parts.push(t('mtGamesSet', { n: x.games }));
+    parts.push(x.tb ? t('mtTbAt', { n: x.games }) : t('mtNoTb'));
+    if (x.sets > 1) parts.push(x.last === 'super' ? t('mtLastSuper') : x.last === 'adv' ? t('mtLastAdv') : t('mtLastTb'));
+    parts.push(x.noAd ? t('mtNoAd') : t('mtAdv'));
+    return parts.join(' · ');
+  };
+  // partita aperta su questo dispositivo: le azioni non ancora salvate hanno la precedenza su quelle del database
+  function mtOpen(id) {
+    const m = mtById(id);
+    if (!ui.mt || ui.mt.id !== id) ui.mt = { id, ev: m ? (m.ev || []).slice() : [], dirty: false };
+    else if (m && !ui.mt.dirty) ui.mt.ev = (m.ev || []).slice();
+    return m;
+  }
+  function mtSave(now) {
+    const L0 = ui.mt, m = L0 && mtById(L0.id);
+    if (!m) return;
+    L0.dirty = true;
+    clearTimeout(L0.timer);
+    L0.timer = setTimeout(() => {
+      const st = Tennis.replay(m.cfg, L0.ev);
+      const data = { ev: L0.ev.slice(), sintesi: Tennis.summary(st), stato: st.phase === 'end' ? 'finito' : 'live',
+        names: m.names, cfg: m.cfg, day: m.day, by: m.by || myUid() || '' };
+      window.Cloud.saveMatch(L0.id, data).then(() => { if (ui.mt === L0) L0.dirty = false; })
+        .catch(e => warn('regError', { code: e.code || e.message }));
+    }, now ? 0 : 700);
+  }
+  function mtPush(e) {
+    const L0 = ui.mt, m = L0 && mtById(L0.id);
+    if (!m) return;
+    const st = Tennis.replay(m.cfg, L0.ev);
+    if (st.phase === 'end') return;
+    if (st.phase === 'setup' && !/^S[01]$/.test(e)) return;
+    L0.ev.push(e); ui.reset = null; mtSave(); render();
+  }
+  function mtUndo() { const L0 = ui.mt; if (!L0 || !L0.ev.length) return; L0.ev.pop(); ui.reset = null; mtSave(); render(); }
+  function mtReset() { const L0 = ui.mt; if (!L0) return; L0.ev = []; ui.reset = null; mtSave(true); ui.flash = { text: t('mtResetDone') }; render(); }
+  // gesti dei pulsanti Flic: b = giocatore (0/1)
+  function onFlic(b, g) {
+    const L0 = ui.mt, m = L0 && mtById(L0.id);
+    if (!m) return;
+    const st = Tennis.replay(m.cfg, L0.ev);
+    if (g === 'click') { if (st.phase === 'setup') mtPush('S' + b); else mtPush(b === 0 ? 'A' : 'B'); }
+    else if (g === 'double') mtUndo();
+    else if (g === 'hold') {
+      // tieni premuto: chiede di azzerare; un'altra pressione lunga entro 5 secondi conferma
+      if (ui.reset && Date.now() - ui.reset < 5000) mtReset();
+      else { ui.reset = Date.now(); render(); setTimeout(() => { if (ui.reset && Date.now() - ui.reset >= 5000) { ui.reset = null; render(); } }, 5100); }
+    }
+  }
+  // schermo acceso mentre si tiene il punteggio
+  let wakeLock = null;
+  function wake(on) {
+    if (on && !wakeLock && navigator.wakeLock) {
+      wakeLock = 'attesa';
+      navigator.wakeLock.request('screen').then(l => { wakeLock = l; l.addEventListener('release', () => { if (wakeLock === l) wakeLock = null; }); }).catch(() => { wakeLock = null; });
+    } else if (!on && wakeLock && wakeLock !== 'attesa') { wakeLock.release().catch(() => {}); wakeLock = null; }
+  }
+  if (window.Flic) window.Flic.onChange(() => { if (route()[0] === 'partita') render(); });
+
+  // tabella del punteggio: un giocatore per riga, set giocati, game del set in corso e punti del game
+  function mtTable(m, st) {
+    const ser = i => (st.phase === 'play' && st.server === i ? `<span class="mt-ball" title="${esc(t('mtServes'))}">●</span>` : '');
+    const row = i => `<tr class="${st.winner === i ? 'mt-win' : ''}"><th scope="row">${ser(i)} ${esc(m.names[i])}${st.winner === i ? ` <i class="ti ti-trophy" aria-hidden="true"></i>` : ''}</th>
+      ${st.sets.map(s => `<td class="${s.w === i ? 'w' : ''}">${s.superTb ? s.tb[i] : s.g[i]}${!s.superTb && s.tb ? `<sup>${s.tb[i]}</sup>` : ''}</td>`).join('')}
+      ${st.phase === 'play' ? `${st.superTb ? '' : `<td class="cur">${st.g[i]}</td>`}<td class="pts">${esc(st.label[i])}</td>` : ''}</tr>`;
+    return `<div class="table-wrap"><table class="mt-table"><tbody>${row(0)}${row(1)}</tbody></table></div>`;
+  }
+  function mtCall(m, st) {
+    if (st.phase === 'end') return `<div class="note ok mt-banner"><i class="ti ti-trophy" aria-hidden="true"></i> ${esc(t(st.retired != null ? 'mtWonRet' : 'mtWon', { n: m.names[st.winner], s: Tennis.scoreLine(st) }))}</div>`;
+    if (st.phase !== 'play') return '';
+    const out = [];
+    if (st.change) out.push(`<div class="note warn mt-banner"><i class="ti ti-arrows-exchange" aria-hidden="true"></i> <strong>${esc(t('mtChange'))}</strong></div>`);
+    const gc = Tennis.gameCall(st);
+    if (st.tb) out.push(`<p class="mt-call">${esc(t(st.superTb ? 'mtSuperTb' : 'mtTieBreak'))}</p>`);
+    else if (gc) out.push(`<p class="mt-call">${esc(gc === 'deuce' ? t('mtDeuce') : gc === 'decisive' ? t('mtDecisive') : t('mtAdvTo', { n: m.names[gc === 'adv0' ? 0 : 1] }))}</p>`);
+    return out.join('');
+  }
+  // campo visto da chi segna: chi è a sinistra e chi a destra (si scambiano a ogni cambio di campo)
+  function mtCourt(m, st, edit) {
+    const leftIdx = ((Number(m.left) || 0) + (st.ends || 0)) % 2;
+    const side = i => `<div class="mt-side ${st.phase === 'play' && st.server === i ? 'serving' : ''}">
+      <p class="mt-name">${esc(m.names[i])}</p>
+      ${st.phase === 'play' ? `<p class="mt-pts">${esc(st.label[i])}</p>` : ''}
+      ${edit && st.phase === 'play' ? `<button class="btn primary big mt-point" data-action="mt-point" data-w="${i}"><i class="ti ti-plus" aria-hidden="true"></i> ${esc(t('mtPoint'))}</button>` : ''}
+      ${edit && st.phase === 'setup' ? `<button class="btn primary big mt-point" data-action="mt-serve" data-w="${i}"><i class="ti ti-ball-tennis" aria-hidden="true"></i> ${esc(t('mtServeFirst'))}</button>` : ''}
+    </div>`;
+    return `<div class="mt-court">${side(leftIdx)}<div class="mt-net" aria-hidden="true"></div>${side(1 - leftIdx)}</div>`;
+  }
+  function viewMatch(id) {
+    const m = mtOpen(id);
+    if (!m) return `<p><a href="#/partite">← ${esc(t('mtTitle'))}</a></p><div class="empty"><i class="ti ti-alert-circle" aria-hidden="true"></i> ${esc(t('mtNotFound'))}</div>`;
+    const st = Tennis.replay(m.cfg, ui.mt.ev);
+    const edit = canScore() && m.stato !== 'finito' || (canScore() && st.phase !== 'end');
+    if (window.Flic) window.Flic.setHandler(edit && st.phase !== 'end' ? onFlic : null, `${m.names[0]} – ${m.names[1]}`);
+    wake(edit && st.phase !== 'end');
+    const head = `<p><a href="#/partite">← ${esc(t('mtTitle'))}</a></p>
+      <div class="page-head"><h1><i class="ti ti-scoreboard" aria-hidden="true"></i> ${esc(m.names[0])} – ${esc(m.names[1])}</h1>
+      <p class="muted">${m.title ? esc(m.title) + ' · ' : ''}${esc(mtFormat(m.cfg))}${st.phase === 'play' ? ` · <span class="badge st-live">${esc(t('mtLive'))}</span>` : ''}</p></div>`;
+    const reset = ui.reset ? `<div class="note warn mt-banner"><i class="ti ti-alert-triangle" aria-hidden="true"></i> ${esc(t('mtResetAsk'))}
+      <button class="btn small danger" data-action="mt-reset-ok">${esc(t('mtResetYes'))}</button> <button class="btn small" data-action="mt-reset-no">${esc(t('cancel'))}</button></div>` : '';
+    const tools = edit ? `<div class="btn-row mt-tools">
+      <button class="btn" data-action="mt-undo" ${ui.mt.ev.length ? '' : 'disabled'}><i class="ti ti-arrow-back-up" aria-hidden="true"></i> ${esc(t('mtUndo'))}</button>
+      ${st.phase === 'play' ? `<button class="btn" data-action="mt-retire"><i class="ti ti-flag-off" aria-hidden="true"></i> ${esc(t('mtRetire'))}</button>` : ''}
+      <button class="btn danger" data-action="mt-reset"><i class="ti ti-refresh" aria-hidden="true"></i> ${esc(t('mtReset'))}</button></div>` : '';
+    const del = canScore() && (admin() || m.by === myUid()) ? `<p><button class="btn small danger" data-action="mt-delete" data-id="${esc(m.id)}"><i class="ti ti-trash" aria-hidden="true"></i> ${esc(t('mtDelete'))}</button></p>` : '';
+    return `<div class="mt-page">${head}${reset}${mtCall(m, st)}${mtTable(m, st)}
+      ${st.phase === 'setup' ? `<p class="muted">${esc(t(edit ? 'mtSetupHelp' : 'mtNotStarted'))}</p>` : ''}
+      ${edit || st.phase === 'play' ? mtCourt(m, st, edit) : ''}
+      ${edit && window.Flic && window.Flic.cfg.sim && st.phase !== 'end' ? flicSim(m) : ''}
+      ${tools}${edit && st.phase !== 'end' ? flicBox(m) : ''}${del}</div>`;
+  }
+  // due pulsanti sullo schermo che si comportano come i Flic (prove senza pulsanti)
+  function flicSim(m) {
+    const F = window.Flic, who = b => (F.cfg.swap ? 1 - b : b);
+    return `<div class="flic-sim">${[0, 1].map(b => `<button type="button" class="flic-sim-btn" data-flic-sim="${b}"><span>Flic ${b + 1}</span><small>${esc(m.names[who(b)])}</small></button>`).join('')}
+      <p class="muted small">${esc(t('flSimHelp'))}</p></div>`;
+  }
+  function flicBox(m) {
+    const F = window.Flic;
+    if (!F) return '';
+    const state = F.canale ? (F.live ? '🟢 ' : '⚪ ') + t('flChannel', { n: F.canale }) : t('flNoChannel');
+    return `<details class="card mt-flic-box" data-keep="mt-flic" ${keepOpen('mt-flic')}><summary><i class="ti ti-hand-click" aria-hidden="true"></i> <strong>${esc(t('flTitle'))}</strong> <span class="muted small">${esc(state)}</span></summary>
+      ${flicPanel(m)}</details>`;
+  }
+  const flGesto = () => ({ click: t('flClick'), double: t('flDouble'), hold: t('flHold') });
+  function flicPanel(m) {
+    const F = window.Flic, who = b => (F.cfg.swap ? 1 - b : b), G = flGesto(), n = F.canale;
+    if (F.club === 'vietato') return `<p class="note"><i class="ti ti-lock" aria-hidden="true"></i> ${esc(t('flLogin'))}</p>`;
+    if (F.club === 'manca') return fullAdmin()
+      ? `<p class="note"><i class="ti ti-key" aria-hidden="true"></i> ${esc(t('flFirstUse'))}</p><div class="btn-row"><button class="btn primary" data-action="fl-club"><i class="ti ti-key" aria-hidden="true"></i> ${esc(t('flCreateCode'))}</button></div>`
+      : `<p class="note"><i class="ti ti-info-circle" aria-hidden="true"></i> ${esc(t('flNotActive'))}</p>`;
+    if (F.club !== 'ok') return `<p class="muted">${esc(t('flConnecting'))}</p>`;
+    const chip = k => { const o = F.occupato(k);
+      return `<button type="button" class="btn flic-ch ${k === n ? 'primary' : ''}" data-action="fl-ch" data-n="${k}" aria-pressed="${k === n}"><strong>${esc(t('flChannel', { n: k }))}</strong>
+        <small>${esc(o ? t('flInUse') + (o.nome ? ': ' + o.nome : '') : k === n ? t('flThisMatch') : t('flFree'))}</small></button>`; };
+    const status = !n ? `<p class="note"><i class="ti ti-hand-click" aria-hidden="true"></i> ${esc(t('flPick'))}</p>`
+      : `<p class="note ${F.live ? 'ok' : ''}">${F.live ? '🟢' : '⚪'} <strong>${esc(F.live ? t('flListening', { n }) : t('flWaiting', { n }))}</strong><br>
+        <small>${esc(F.last ? t('flLast', { b: F.last.b + 1, n: m.names[who(F.last.b)], g: G[F.last.g], h: new Date(F.last.at).toLocaleTimeString(I18n.locale()) }) : t('flTry'))}</small></p>`;
+    const links = n ? [0, 1].map(b => `<div class="flic-links"><p><strong>${esc(t('flButton', { b: b + 1 }))}</strong> <span class="muted small">→ ${esc(m.names[who(b)])}</span></p>
+      ${['click', 'double', 'hold'].map(g => `<div class="flic-link"><span>${esc(G[g])}</span><code>${esc(F.link(n, b, g))}</code>
+        <button type="button" class="btn small" data-action="fl-copy" data-txt="${esc(F.link(n, b, g))}"><i class="ti ti-copy" aria-hidden="true"></i> ${esc(t('flCopy'))}</button></div>`).join('')}</div>`).join('') : '';
+    const all = n ? [0, 1].map(b => ['click', 'double', 'hold'].map(g => `${t('flChannel', { n })} · ${t('flButton', { b: b + 1 })} · ${G[g]}: ${F.link(n, b, g)}`).join('\n')).join('\n') : '';
+    return `<div class="mt-flic">
+      <p class="flic-step"><span class="flic-n">1</span> <strong>${esc(t('flStep1'))}</strong></p>
+      <div class="flic-chs">${Array.from({ length: F.CANALI }, (_, i) => chip(i + 1)).join('')}
+        ${n ? `<button type="button" class="btn small" data-action="fl-ch" data-n="0">${esc(t('flNone'))}</button>` : ''}</div>
+      ${status}
+      <p class="flic-step"><span class="flic-n">2</span> <strong>${esc(t('flStep2'))}</strong></p>
+      <ul class="flic-what"><li><strong>${esc(G.click)}</strong> = ${esc(t('flWhatClick'))}</li><li><strong>${esc(G.double)}</strong> = ${esc(t('flWhatDouble'))}</li><li><strong>${esc(G.hold)}</strong> = ${esc(t('flWhatHold'))}</li></ul>
+      <p class="small">${[0, 1].map(b => `${esc(t('flButton', { b: b + 1 }))} → <strong>${esc(m.names[who(b)])}</strong>`).join(' · ')}</p>
+      <div class="btn-row"><button class="btn small" data-action="fl-swap"><i class="ti ti-arrows-exchange" aria-hidden="true"></i> ${esc(t('flSwap'))}</button>
+        <button class="btn small ${F.cfg.sim ? 'primary' : ''}" data-action="fl-sim"><i class="ti ti-hand-finger" aria-hidden="true"></i> ${esc(t(F.cfg.sim ? 'flSimHide' : 'flSimShow'))}</button></div>
+      ${n ? `<details class="flic-setup"><summary><i class="ti ti-settings" aria-hidden="true"></i> <strong>${esc(t('flSetupTitle', { n }))}</strong></summary>
+        <ol class="flic-howto"><li>${esc(t('flHow1'))}</li><li>${esc(t('flHow2'))}</li><li>${esc(t('flHow3'))}</li><li>${esc(t('flHow4', { n }))}</li></ol>
+        ${links}
+        <div class="btn-row"><button type="button" class="btn small" data-action="fl-copy" data-txt="${esc(all)}"><i class="ti ti-copy" aria-hidden="true"></i> ${esc(t('flCopyAll'))}</button></div>
+        <p class="muted small">${esc(t('flSecret'))}</p></details>` : ''}</div>`;
+  }
+  // elenco: partite in corso (diretta), nuova partita per chi segna, partite concluse degli ultimi 30 giorni
+  function mtCard(m) {
+    const st = Tennis.replay(m.cfg, m.ev || []);
+    return `<a class="card mt-card" href="#/partita/${esc(m.id)}">
+      <p class="muted small">${m.title ? esc(m.title) + ' · ' : ''}${esc(fmtDate(m.day))}${st.phase === 'play' ? ` · <span class="badge st-live">${esc(t('mtLive'))}</span>` : ''}</p>
+      ${mtTable(m, st)}</a>`;
+  }
+  function viewMatches() {
+    const all = (S().matches || []).slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    const live = all.filter(m => m.stato !== 'finito'), done = all.filter(m => m.stato === 'finito');
+    const pick = (name, label, opts, sel) => `<label>${esc(label)}<select name="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(sel) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+    const form = canScore() ? `<details class="card sub-form" data-keep="mt-new" ${keepOpen('mt-new')}><summary><i class="ti ti-plus" aria-hidden="true"></i> ${esc(t('mtNew'))}</summary>
+      <form class="grid-form" data-form="mt-new">
+        <label class="span-all">${esc(t('mtMatchTitle'))}<input name="title" maxlength="80" placeholder="${esc(t('mtMatchTitlePh'))}"></label>
+        ${pick('doppio', t('mtType'), [[0, t('mtSingles')], [1, t('mtDoubles')]], 0)}
+        <label>${esc(t('mtPlayer', { n: 1 }))}<input name="p0" required maxlength="80" placeholder="${esc(t('mtPlayerPh'))}"></label>
+        <label>${esc(t('mtPlayer', { n: 2 }))}<input name="p1" required maxlength="80" placeholder="${esc(t('mtPlayerPh'))}"></label>
+        ${pick('left', t('mtLeft'), [[0, t('mtPlayer', { n: 1 })], [1, t('mtPlayer', { n: 2 })]], 0)}
+        ${pick('sets', t('mtSets'), [[1, t('mtOneSet')], [3, t('mtBestOf', { n: 3 })], [5, t('mtBestOf', { n: 5 })]], 3)}
+        ${pick('games', t('mtGamesLabel'), [[6, t('mtGamesSet', { n: 6 })], [4, t('mtGamesSet', { n: 4 })]], 6)}
+        ${pick('tb', t('mtTbLabel'), [[1, t('yes')], [0, t('no')]], 1)}
+        ${pick('last', t('mtLastLabel'), [['tb', t('mtLastTb')], ['super', t('mtLastSuper')], ['adv', t('mtLastAdv')]], 'tb')}
+        ${pick('noAd', t('mtDeuceLabel'), [[0, t('mtAdv')], [1, t('mtNoAd')]], 0)}
+        <p class="muted small span-all">${esc(t('mtNewHelp'))}</p>
+        <div class="form-actions span-all"><button class="btn primary"><i class="ti ti-player-play" aria-hidden="true"></i> ${esc(t('mtCreate'))}</button></div>
+      </form></details>` : '';
+    return `<div class="page-head"><h1><i class="ti ti-scoreboard" aria-hidden="true"></i> ${esc(t('mtTitle'))}</h1><p class="muted">${esc(t('mtIntro'))}</p></div>
+      ${form}
+      <h2>${esc(t('mtLiveTitle'))}</h2>
+      ${live.length ? `<div class="mt-list">${live.map(mtCard).join('')}</div>` : `<div class="empty"><i class="ti ti-scoreboard" aria-hidden="true"></i> ${esc(t('mtNoLive'))}</div>`}
+      ${done.length ? `<details class="card sub-form"><summary><i class="ti ti-history" aria-hidden="true"></i> ${esc(t('mtDone'))} (${done.length})</summary><div class="mt-list">${done.map(mtCard).join('')}</div></details>` : ''}`;
+  }
+
   // ---------- CALENDARIO EVENTI (#/eventi) ----------
   // Visibile a tutti: nome, raduno (data, ora, luogo), luogo dell'evento, inizio ed eventuale fine.
   // I convocati (atleti e allenatori) li vedono solo admin, segreteria e i convocati. Li gestiscono admin e segreteria.
@@ -366,7 +569,7 @@
   // ---------- prima pagina ----------
   // Avvisi, prossime prenotazioni e allenamenti dell'utente, collegamenti rapidi alle sezioni.
   function homeQuickLinks() {
-    const links = [['#/club', 'building-community', 'clubTitle'], ['#/book', 'calendar-time', 'navBook'], ['#/train', 'barbell', 'navTrain'], ['#/eventi', 'trophy', 'evTitle'], ['#/ptreq', 'user-star', 'ptTitle']];
+    const links = [['#/club', 'building-community', 'clubTitle'], ['#/book', 'calendar-time', 'navBook'], ['#/train', 'barbell', 'navTrain'], ['#/eventi', 'trophy', 'evTitle'], ['#/partite', 'scoreboard', 'mtTitle'], ['#/ptreq', 'user-star', 'ptTitle']];
     if (member() || (admin() && window.Cloud && window.Cloud.adminMember)) links.push(['#/me', 'user', 'profile']);
     if (cashier()) links.push(['#/cassa', 'cash-register', 'navCassa']);
     if (admin()) links.push(['#/users', 'users', 'usersTitle'], ['#/athletes', 'id-badge-2', 'athTitle'], ['#/iscrizioni', 'clipboard-list', 'enStaffTitle']);
@@ -4293,6 +4496,39 @@
     'tr-edit': el => { ui.trEdit = el.dataset.id; render(); },
     'tr-mine': el => { ui.trMine = el.dataset.v === '1'; render(); },
     'ev-edit': el => { ui.evEdit = el.dataset.id; render(); },
+    'mt-point': el => mtPush(el.dataset.w === '0' ? 'A' : 'B'),
+    'mt-serve': el => mtPush('S' + (el.dataset.w === '1' ? 1 : 0)),
+    'mt-undo': () => mtUndo(),
+    'mt-reset': () => { if (confirmed('mtResetConfirm')) mtReset(); },
+    'mt-reset-ok': () => mtReset(),
+    'mt-reset-no': () => { ui.reset = null; render(); },
+    'mt-retire': () => {
+      const m = ui.mt && mtById(ui.mt.id); if (!m) return;
+      const w = prompt(t('mtRetireAsk', { a: m.names[0], b: m.names[1] }));
+      if (w !== '1' && w !== '2') return;
+      mtPush('R' + (Number(w) - 1));
+    },
+    'mt-delete': el => {
+      const m = mtById(el.dataset.id); if (!m || !confirmed('mtDeleteConfirm', { a: m.names[0], b: m.names[1] })) return;
+      window.Cloud.deleteMatch(m.id).then(() => { ui.mt = null; location.hash = '#/partite'; ui.flash = { text: t('mtDeleted') }; render(); }).catch(e => warn('regError', { code: e.code || e.message }));
+    },
+    'fl-ch': el => {
+      const F = window.Flic, n = Number(el.dataset.n) || 0, o = n && F.occupato(n);
+      if (o && !confirmed('flBusyConfirm', { n, w: o.nome || '' })) return;
+      F.setCanale(n === F.canale ? 0 : n);
+      if (n && F.canale === n) { ui.flash = { text: t('flChosen', { n }) }; render(); }
+    },
+    'fl-club': () => {
+      if (!confirmed('flCodeConfirm')) return;
+      window.Flic.newClubCode().then(() => { ui.flash = { text: t('flCodeDone') }; render(); }).catch(e => warn('regError', { code: e.code || e.message }));
+    },
+    'fl-copy': el => {
+      const txt = el.dataset.txt, ok = () => { ui.flash = { text: t('flCopied') }; render(); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, () => window.prompt(t('flCopy'), txt));
+      else window.prompt(t('flCopy'), txt);
+    },
+    'fl-swap': () => window.Flic.set('swap', !window.Flic.cfg.swap),
+    'fl-sim': () => window.Flic.set('sim', !window.Flic.cfg.sim),
     'ev-edit-cancel': () => { ui.evEdit = null; render(); },
     'ev-delete': el => {
       const e = (S().events || []).find(x => x.id === el.dataset.id);
@@ -5032,6 +5268,16 @@
     'ptreq-send': f => ptSend(f),
     'enroll-send': f => enSend(f),
     'ptreq-confirm': f => ptConfirm(f),
+    'mt-new': f => {
+      const v = n => f.elements[n].value;
+      const names = [v('p0').trim().slice(0, 80), v('p1').trim().slice(0, 80)];
+      if (!names[0] || !names[1]) return warn('mtNeedNames');
+      const cfg = Tennis.norm({ sets: Number(v('sets')), games: Number(v('games')), tb: v('tb') === '1', last: v('last'), noAd: v('noAd') === '1', doppio: v('doppio') === '1' });
+      const m = { names, title: v('title').trim().slice(0, 80), cfg, left: Number(v('left')) === 1 ? 1 : 0, ev: [], stato: 'live',
+        sintesi: Tennis.summary(Tennis.replay(cfg, [])), day: todayStr(), by: myUid() || '', created: Date.now() };
+      window.Cloud.saveMatch(null, m).then(id => { (ui.keep || {})['mt-new'] = false; ui.mt = null; location.hash = '#/partita/' + id; })
+        .catch(e => warn('regError', { code: e.code || e.message }));
+    },
     'ev-save': f => {
       const v = n => (f.elements[n] ? f.elements[n].value.trim() : '');
       const ev = { name: v('name').slice(0, 100), meetDate: v('meetDate'), meetTime: v('meetTime'), meetPlace: v('meetPlace').slice(0, 150), place: v('place').slice(0, 150),
@@ -5189,7 +5435,8 @@
   const MEMBER_ACTIONS = new Set(['wr-go', 'wr-share', 'tr-past', 'tr-view', 'tr-dmonth', 'notice-read-all', 'profile-edit', 'profile-cancel', 'msg-read', 'verify-resend', 'verify-check', 'booking-open', 'booking-confirm', 'booking-delete', 'notice-dismiss', 'tr-month', 'tr-day', 'tr-tab', 'att-set', 'spot-apply', 'spot-withdraw', 'spot-seen', 'rc-pdf', 'st-period', 'st-ref', 'privacy-accept', 'my-data', 'delete-request', 'ptreq-withdraw']);
   const MEMBER_FORMS = new Set(['profile-save']);
   // allenatore: presenze e scheda di valutazione dei propri allenamenti (controllo anche nell'azione e nelle regole)
-  const COACH_ACTIONS = new Set(['ev-per', 'ev-shift', 'ev-key', 'ev-pick', 'att-force', 'ev-vote', 'ev-save', 'ev-save-all', 'occ-confirm']);
+  const COACH_ACTIONS = new Set(['ev-per', 'ev-shift', 'ev-key', 'ev-pick', 'att-force', 'ev-vote', 'ev-save', 'ev-save-all', 'occ-confirm',
+    'mt-point', 'mt-serve', 'mt-undo', 'mt-reset', 'mt-reset-ok', 'mt-reset-no', 'mt-retire', 'mt-delete', 'fl-ch', 'fl-copy', 'fl-swap', 'fl-sim']);
   let submitMode = 'save';
 
   // reminder delle prenotazioni: la prima pagina si aggiorna ogni minuto (compaiono e spariscono da soli)
@@ -5241,7 +5488,7 @@
     e.preventDefault();
     const fn = forms[f.dataset.form];
     if (ADMIN_FORMS.has(f.dataset.form) && !fullAdmin()) { submitMode = 'save'; return; }
-    if (fn && (admin() || (cashier() && CASH_FORMS.has(f.dataset.form)) || (centerAdm() && CENTER_FORMS.has(f.dataset.form)) || PUBLIC_FORMS.has(f.dataset.form) || (member() && MEMBER_FORMS.has(f.dataset.form)))) fn(f);
+    if (fn && (admin() || (cashier() && CASH_FORMS.has(f.dataset.form)) || (centerAdm() && CENTER_FORMS.has(f.dataset.form)) || PUBLIC_FORMS.has(f.dataset.form) || (member() && MEMBER_FORMS.has(f.dataset.form)) || (coach() && f.dataset.form === 'mt-new'))) fn(f);
     submitMode = 'save';
   });
 

@@ -109,6 +109,23 @@ allenamenti, allenatori, cassa. Regole decise dal titolare: valgono per ogni mod
 - Dati: `events/{id}` pubblico (campi controllati dalle regole), `evcall/{id}` = { uids, coachUids, names, all } letto da
   staff e da chi è in `all` (`Cloud.saveEvent`, `Cloud.deleteEvent`, `listenEvCalls`).
 
+## Referto elettronico del tennis e pulsanti Flic
+- Pagina «Partite» (`#/partite`, nel menu): **partite in diretta visibili a tutti** (anche senza accesso) e concluse degli
+  ultimi 30 giorni. «Nuova partita» per **admin, segreteria e allenatori**: tutto scritto a mano (nessun calendario):
+  titolo facoltativo, singolo/doppio, nomi dei due giocatori o coppie, campo di partenza (chi è a sinistra visto da chi segna),
+  al meglio dei 1/3/5 set, set a 6 o 4 game, tie-break sul pari sì/no, ultimo set (come gli altri, super tie-break ai 10,
+  ai vantaggi), vantaggi o punto decisivo.
+- Referto (`#/partita/{id}`): si sceglie chi serve per primo, poi «Punto» sotto ciascun giocatore (il campo gira da solo a ogni
+  cambio di campo), «Annulla l'ultimo», «Ritiro», «Azzera»; tabella con set, game e punti (0-15-30-40-AD, tie-break),
+  avvisi «Cambio campo!», parità, vantaggio, punto decisivo; vincitore e risultato alla fine. Schermo sempre acceso.
+- Punteggio in `js/tennis.js` (`Tennis.replay(cfg, ev)`, azioni `S0/S1` chi serve, `A/B` punto, `R0/R1` ritiro), provato in
+  `tests/tennis.test.mjs`. Dati in `matches/{id}` (pubblico; scrivono staff e allenatori; elimina lo staff o chi l'ha creata).
+- **Pulsanti Flic** (`js/flic.js`, stesso sistema delle app di pickleball): un pulsante per giocatore; 1 tocco = punto
+  (a inizio partita: serve lui), 2 tocchi = annulla, tieni premuto = azzera (si conferma tenendo premuto di nuovo entro 5 s).
+  L'app Flic del telefono «ponte» fa una Internet Request (POST, corpo vuoto) a `flic/{codice}-c{canale}/{0|1}{c|d|h}`;
+  il codice del circolo (`flicClub/config`) lo crea un admin una volta sola, lo leggono staff e allenatori; 4 canali
+  (coppie di pulsanti), avviso se un canale è già in uso (`flicUso`); simulatore sullo schermo; «Inverti i pulsanti».
+
 ## Il circolo e iscrizioni online
 - Pagina pubblica «Il circolo» (`#/club`): chi siamo, il team (in `js/club.js`), calendario della scuola
   (15 settembre – 15 giugno, agonisti fino al 31 luglio: date di serie del «corso intero» nel listino), valori,
@@ -210,7 +227,7 @@ allenamenti, allenatori, cassa. Regole decise dal titolare: valgono per ogni mod
   online). Dati del circolo (indirizzi, email quattromoritennisteam@gmail.com, PEC, team, calendario) solo in `js/club.js`.
 - Login con Google: «Continua con Google» (`signInWithPopup`, `authDomain` di serie); al primo accesso si completa il profilo
   (nome e cognome da Google, sesso, informativa). CSP in `firebase.json` con apis.google.com e accounts.google.com.
-- Prove: `npm test` (calcoli e traduzioni), `npm run test:rules` (regole, con l'emulatore), `npm run check` (sintassi). Le prime due
+- Prove: `npm test` (calcoli, punteggio del tennis e traduzioni), `npm run test:rules` (regole, con l'emulatore), `npm run check` (sintassi). Le prime due
   girano anche su GitHub prima di pubblicare. In locale: `npm run emulatori`, `npm run dati-prova`, poi
   `python3 -m http.server 5173` e http://localhost:5173/?emu=1 (porte diverse: `EMU_FS=8180 EMU_AU=9199` per i dati di prova
   e `?emu=1&fs=8180&au=9199` nell'app).

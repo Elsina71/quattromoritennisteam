@@ -1,0 +1,211 @@
+// Pulsanti Flic per il referto elettronico del tennis: un pulsante per giocatore (o coppia). Stesso sistema delle app di pickleball e di Beach+ Arena.
+//   1 tocco   = punto al giocatore (o alla coppia) del pulsante; a inizio partita: serve lui per primo
+//   2 tocchi  = annulla l'ultima azione
+//   pressione lunga = azzera la partita (si conferma con un'altra pressione lunga)
+//
+// Come arrivano le pressioni: i Flic sono abbinati all'app Flic di un telefono (il «ponte»); a ogni gesto l'app Flic
+// chiama via internet un indirizzo che scrive nel database. Lo scoresheet ascolta quell'indirizzo e segna il punto.
+// Niente collegamento come tastiera: il telefono resta libero.
+//
+// CANALI DEL CIRCOLO: il circolo ha un codice segreto e fisso (nel database, lo vedono solo admin e refertisti; creato una volta, non cambia).
+// Ogni coppia di pulsanti si imposta una volta nell'app Flic con gli indirizzi di un canale (1–4);
+// ogni scoresheet sceglie quale canale ascoltare. Così si possono aprire più scoresheet insieme, anche sullo stesso
+// telefono o computer, ognuno con la sua coppia di pulsanti, e cambiare apparecchio senza toccare l'app Flic.
+// Un canale ascoltato da un altro scoresheet aperto risulta «in uso» (avviso prima di sceglierlo).
+//
+// Simulatore: due pulsanti sullo schermo per provare tutto senza i Flic veri.
+(function () {
+  const TAP_MS = 450;   // simulatore: un nuovo tocco entro 0,45 secondi fa parte della stessa serie
+  const HOLD_MS = 1000; // simulatore: tenuto premuto almeno 1 secondo = pressione lunga
+  const CANALI = 4;    // canali del circolo: una coppia di pulsanti per canale (si possono aumentare senza toccare i primi)
+  const USO_MS = 45000;      // ogni quanto lo scoresheet ricorda che sta usando il canale
+  const USO_VECCHIO = 120000; // oltre questo tempo senza segnali il canale si considera libero
+
+  // ---------- conteggio dei tocchi del simulatore (giù/su -> click, double, hold) ----------
+  function Detector(emit, clock, tap) {
+    const tapMs = () => (typeof tap === 'function' ? tap() : tap) || TAP_MS;
+    const C = clock || { set: (f, ms) => setTimeout(f, ms), clear: id => clearTimeout(id) };
+    const st = {};
+    const s = b => (st[b] = st[b] || { down: false, n: 0, t: null, h: null, held: false });
+    const finish = (b, x) => { x.t = null; const n = x.n; x.n = 0; if (n) emit(b, n >= 3 ? 'triple' : n === 2 ? 'double' : 'click'); };
+    return {
+      down(b) {
+        const x = s(b);
+        if (x.down) return;
+        x.down = true; x.n++; x.held = false;
+        if (x.t != null) { C.clear(x.t); x.t = null; }
+        x.h = C.set(() => { x.h = null; x.held = true; x.n = 0; emit(b, 'hold'); }, HOLD_MS);
+      },
+      up(b) {
+        const x = s(b);
+        if (!x.down) return;
+        x.down = false;
+        if (x.h != null) { C.clear(x.h); x.h = null; }
+        if (x.held) { x.held = false; return; }
+        x.t = C.set(() => finish(b, x), tapMs());
+      },
+      reset() { Object.values(st).forEach(x => { if (x.t != null) C.clear(x.t); if (x.h != null) C.clear(x.h); }); Object.keys(st).forEach(k => delete st[k]); }
+    };
+  }
+  const canaleCode = (club, n) => `${club}-c${n}`;
+  const GESTI = { click: 'c', double: 'd', hold: 'h' };
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    if (typeof module !== 'undefined') module.exports = { Detector, TAP_MS, HOLD_MS, DOUBLE_MS: TAP_MS, CANALI, canaleCode };
+    return;
+  }
+
+  // ---------- impostazioni ----------
+  // su questo dispositivo: inversione dei pulsanti e simulatore; il canale invece vale per questa scheda del browser
+  // (così due scoresheet aperti in due schede ascoltano due canali diversi); l'ultimo scelto fa da proposta.
+  const LS = 'pcm-flic2', SS = 'pcm-flic-canale';
+  let cfg = { swap: false, sim: false, ultimo: 0 };
+  try { cfg = Object.assign(cfg, JSON.parse(localStorage.getItem(LS) || '{}')); } catch (e) { /* ignora */ }
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch (e) { /* ignora */ } };
+  let canale = 0;
+  try { canale = Number(sessionStorage.getItem(SS)) || 0; } catch (e) { canale = 0; }
+  if (!(canale >= 1 && canale <= CANALI)) canale = 0;
+  const sid = Array.from(crypto.getRandomValues(new Uint8Array(8)), x => x.toString(16).padStart(2, '0')).join('');
+
+  const cloud = () => window.Cloud || window.RefCloud || null;
+  let handler = null, nome = '';
+  const listeners = new Set();
+  const changed = () => listeners.forEach(f => { try { f(); } catch (e) { /* ignora */ } });
+  const teamOf = b => (cfg.swap ? 1 - b : b);
+  function fire(b, g) { if (handler) handler(teamOf(b), g); }
+  const det = Detector(fire, null, TAP_MS);
+
+  // ---------- codice del circolo (dal database) ----------
+  // stato: 'attesa' | 'ok' | 'manca' (non ancora creato) | 'vietato' (questo utente non può usare i Flic) | 'offline'
+  let club = '', clubState = 'attesa', clubUnsub = null;
+  function watchClub() {
+    const C = cloud();
+    if (clubUnsub || !C || !C.watchFlicClub) return;
+    // la funzione del database può rispondere subito (senza accesso) e restituire null: allora si riproverà
+    clubUnsub = C.watchFlicClub((code, why) => {
+      const st = code ? 'ok' : (why || 'manca');
+      // senza permesso (non ancora entrato, o utente senza ruolo): si riprova alla prossima apertura dello scoresheet
+      if (!code && why === 'vietato' && clubUnsub) { const u = clubUnsub; clubUnsub = null; try { u(); } catch (e) { /* ignora */ } }
+      if (st === clubState && (code || '') === club) return;   // niente di nuovo: non si ridisegna
+      club = code || '';
+      clubState = st;
+      restart(); changed();
+    }) || null;
+  }
+
+  // ---------- ascolto del canale ----------
+  let netUnsub = null, listening = '', last = null;
+  function restart() {
+    const C = cloud();
+    const want = handler && club && canale && C && C.watchFlic ? canaleCode(club, canale) : '';
+    if (want === listening) return;   // già a posto (lo scoresheet chiama spesso: niente ridisegni inutili)
+    if (netUnsub) { netUnsub(); netUnsub = null; }
+    listening = want;
+    if (want) {
+      netUnsub = C.watchFlic(want, g => {
+        const b = Number(g[0]), gest = { c: 'click', d: 'double', h: 'hold' }[g[1]];
+        if ((b !== 0 && b !== 1) || !gest) return;
+        last = { b, g: gest, at: Date.now() };
+        fire(b, gest);
+        changed();
+      });
+      usoPing();
+    }
+    changed();
+  }
+
+  // ---------- canali in uso (per l'avviso) ----------
+  let uso = {}, usoKey = '{}', usoUnsub = null, usoTimer = null;
+  function watchUso() {
+    const C = cloud();
+    if (usoUnsub || !C || !C.watchFlicUso) return;
+    usoUnsub = C.watchFlicUso(map => {
+      const k = JSON.stringify(map || {});
+      if (k === usoKey) return;
+      usoKey = k; uso = map || {}; changed();
+    }) || null;
+  }
+  function usoPing() {
+    const C = cloud();
+    clearInterval(usoTimer);
+    if (!listening || !C || !C.flicUsoPing) return;
+    const n = canale, go = () => C.flicUsoPing(n, sid, nome).catch(() => {});
+    go();
+    usoTimer = setInterval(go, USO_MS);
+  }
+  function usoStop() {
+    clearInterval(usoTimer); usoTimer = null;
+    const C = cloud();
+    if (C && C.flicUsoStop && canale) C.flicUsoStop(canale, sid).catch(() => {});
+  }
+  window.addEventListener('pagehide', () => { if (listening) usoStop(); });
+  // canale n occupato da un altro scoresheet aperto (non questo)? -> { nome, at } oppure null
+  function occupato(n) {
+    const u = uso['c' + n];
+    if (!u || u.sid === sid || Date.now() - (Number(u.at) || 0) > USO_VECCHIO) return null;
+    return u;
+  }
+
+  // ---------- simulatore sullo schermo ----------
+  document.addEventListener('pointerdown', e => {
+    const el = e.target.closest && e.target.closest('[data-flic-sim]');
+    if (!el) return;
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignora */ }
+    el.classList.add('down');
+    det.down(Number(el.dataset.flicSim));
+  });
+  const simUp = e => {
+    const el = e.target.closest && e.target.closest('[data-flic-sim]');
+    if (!el) return;
+    el.classList.remove('down');
+    det.up(Number(el.dataset.flicSim));
+  };
+  document.addEventListener('pointerup', simUp);
+  document.addEventListener('pointercancel', simUp);
+  document.addEventListener('contextmenu', e => { if (e.target.closest && e.target.closest('[data-flic-sim]')) e.preventDefault(); });
+
+  window.addEventListener('cloud-ready', () => { if (handler) { watchClub(); watchUso(); restart(); } });
+
+  window.Flic = {
+    Detector, TAP_MS, HOLD_MS, CANALI,
+    get cfg() { return cfg; },
+    // lo scoresheet indica chi riceve i gesti (null = nessuno: scoresheet chiuso). who = nome da mostrare agli altri
+    setHandler(fn, who) {
+      handler = fn; if (!fn) det.reset();
+      if (who != null) nome = String(who).slice(0, 60);
+      if (fn) { watchClub(); watchUso(); }
+      restart();
+    },
+    get canale() { return canale; },
+    get proposta() { return cfg.ultimo || 0; },
+    setCanale(n) {
+      n = Number(n) || 0;
+      if (!(n >= 1 && n <= CANALI)) n = 0;
+      if (listening) usoStop();
+      canale = n;
+      try { sessionStorage.setItem(SS, String(n)); } catch (e) { /* ignora */ }
+      if (n) { cfg.ultimo = n; save(); }
+      listening = listening ? 'x' : '';   // forza il ricollegamento
+      restart();
+    },
+    occupato,
+    get club() { return clubState; },
+    get live() { return !!netUnsub; },
+    get last() { return last; },
+    // indirizzo da mettere nell'app Flic (Internet Request, POST, senza testo) per il canale n, pulsante b (0/1), gesto g
+    link(n, b, g) {
+      const C = cloud(), p = (C && C.projectId) || '';
+      return `https://firestore.googleapis.com/v1/projects/${p}/databases/(default)/documents/flic/${canaleCode(club, n)}/${b}${GESTI[g]}`;
+    },
+    // solo admin, una volta sola: crea il codice del circolo. Poi resta fisso (il database non ne accetta la modifica),
+    // così gli indirizzi dei canali impostati nell'app Flic non cambiano mai.
+    newClubCode() {
+      const C = cloud();
+      const code = Array.from(crypto.getRandomValues(new Uint8Array(20)), x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join('');
+      return C && C.setFlicClub ? C.setFlicClub(code) : Promise.reject(new Error('offline'));
+    },
+    onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    set(k, v) { cfg[k] = v; save(); changed(); }
+  };
+})();
